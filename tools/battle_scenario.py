@@ -148,7 +148,7 @@ def run(args):
             text = path.read_text(errors="replace") if path.exists() else ""
             matches = [line for line in text.splitlines() if phrase in line]
             return bool(matches), matches[-1] if matches else None
-        return runtime.wait_for_path_condition(path, 240, condition)
+        return runtime.wait_for_path_condition(path, 240, condition, process=server)
 
     def console(command):
         report.setdefault("console", []).append(command)
@@ -203,7 +203,7 @@ def run(args):
         log = (artifact / "battle-runner.log").open("wb")
         logs.append(log)
         server = subprocess.Popen(command, cwd=repo, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        runtime.wait_for_path_condition(battle, 240, lambda: (battle.is_dir(), None))
+        runtime.wait_for_path_condition(battle, 240, lambda: (battle.is_dir(), None), process=server)
         server_line("Krasnokamen is listening")
         xvfb, display, log = runtime.start_xvfb(artifact)
         logs.append(log)
@@ -453,7 +453,7 @@ def run(args):
                 check("stop" not in (battle / "commands.txt").read_text().splitlines(),
                       "java-battle-end-camera assertion failed: server_alive_before_capture")
                 return marker.is_file(), None
-            runtime.wait_for_path_condition(marker, args.duration + 240, ready)
+            runtime.wait_for_path_condition(marker, args.duration + 240, ready, process=server)
             record("end-camera-ready", {"marker": str(marker), "server_alive": True})
 
         def final_capture():
@@ -477,6 +477,14 @@ def run(args):
         return 0 if report["functional_passed"] else 1
     except Exception as error:
         report["error"] = f"{type(error).__name__}: {error}"
+        if server is not None and server.poll() not in (None, 0):
+            with (artifact / "battle-runner.log").open("rb") as stream:
+                stream.seek(0, 2)
+                stream.seek(max(0, stream.tell() - 4000))
+                runner_tail = stream.read().decode(errors="replace").strip()
+            if runner_tail:
+                report["error"] += f"\nbattle-runner.log tail:\n{runner_tail}"
+        print(report["error"], file=sys.stderr, flush=True)
         for name, (_, client) in zip(("PovRed", "CamSpec"), clients):
             if client is not None:
                 try:

@@ -1,7 +1,13 @@
+import json
 from pathlib import Path
+import sys
 import tempfile
+import time
+from types import ModuleType, SimpleNamespace
 import unittest
+from unittest import mock
 
+import battle_scenario
 from battle_scenario import (
     approach_timeout, battle_model_errors, complete_after_capture, live_player,
     pack_loaded_once_per_connection, seed_report,
@@ -60,6 +66,76 @@ class CaptureLifecycleTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "disconnected"):
                 complete_after_capture(battle, capture)
             self.assertFalse((battle / "completion.done").exists())
+
+
+class RunnerLifecycleTest(unittest.TestCase):
+    def test_missing_recorder_exit_is_prompt_and_surfaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            artifact = root / "artifact"
+            pack_root = root / "pack"
+            recorder = root / "no-such-recorder"
+            (repo / "tools" / "battle").mkdir(parents=True)
+            pack_root.mkdir()
+            (repo / "tools" / "battle" / "run-battle.py").write_text(
+                f"raise FileNotFoundError(2, 'No such file or directory', {str(recorder)!r})\n")
+
+            runtime = ModuleType("tools.harness.runtime")
+            class RunnerExited(RuntimeError):
+                pass
+            runtime.ChildExited = RunnerExited
+            ports = iter((46101, 46102))
+            runtime.reserve_port = lambda: next(ports)
+
+            def wait_for_path_condition(path, timeout, condition, process=None):
+                if process is None:
+                    raise TimeoutError(f"filesystem event timeout for {path}")
+                returncode = process.wait(timeout=1)
+                raise RunnerExited(f"process exited with {returncode} while waiting on {path}")
+
+            def stop_process(process, interrupt=False):
+                if process is not None and process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=1)
+
+            runtime.wait_for_path_condition = wait_for_path_condition
+            runtime.stop_process = stop_process
+            tools = ModuleType("tools")
+            tools.__path__ = []
+            harness = ModuleType("tools.harness")
+            harness.__path__ = []
+            harness.runtime = runtime
+            mcp = ModuleType("tools.harness.mcp")
+            mcp.McpClient = object
+            backends = ModuleType("tools.harness.backends")
+            backends.__path__ = []
+            light_wire = ModuleType("tools.harness.backends.light_wire")
+            light_wire.LightWireProxy = light_wire.Reader = object
+            modules = {
+                "tools": tools,
+                "tools.harness": harness,
+                "tools.harness.runtime": runtime,
+                "tools.harness.mcp": mcp,
+                "tools.harness.backends": backends,
+                "tools.harness.backends.light_wire": light_wire,
+            }
+            args = SimpleNamespace(
+                repo_root=repo, artifact_dir=artifact, platform="neoforge", pin=root / "pin",
+                recorder=recorder, recorder_data=root / "client-data", world=root / "world",
+                pack_root=pack_root, hit_counter=root / "hits.py", seed=46, duration=150,
+                late_capture=True, pack_preference="enabled")
+            with mock.patch.dict(sys.modules, modules), mock.patch.object(sys, "path", sys.path.copy()):
+                started = time.monotonic()
+                returncode = battle_scenario.run(args)
+                elapsed = time.monotonic() - started
+
+            report = json.loads((artifact / "java-battle.json").read_text())
+            self.assertEqual(returncode, 1)
+            self.assertLess(elapsed, 5)
+            self.assertIn("FileNotFoundError", report["error"])
+            self.assertIn("no-such-recorder", report["error"])
+            self.assertNotIn("filesystem event timeout", report["error"])
 
 
 class BattlePackLoadTest(unittest.TestCase):
