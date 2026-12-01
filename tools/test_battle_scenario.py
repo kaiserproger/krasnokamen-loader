@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from unittest import mock
 import battle_scenario
 from battle_scenario import (
     approach_timeout, battle_model_errors, complete_after_capture, live_player,
-    pack_loaded_once_per_connection, seed_report,
+    pack_loaded_once_per_connection, prepare_combat_arena, seed_report,
 )
 
 
@@ -203,6 +204,22 @@ class PackLoadedOncePerConnectionTest(unittest.TestCase):
     def test_unrelated_actor_cannot_supply_missing_success(self):
         self.assertFalse(pack_loaded_once_per_connection(
             self.connection(11, "PovRed") + self.connection(12, "Other")))
+
+
+class CombatArenaTest(unittest.TestCase):
+    def test_flat_arena_preserves_a_real_three_block_approach(self):
+        commands = []
+        target = {"x": -10.2, "y": 80.9, "z": 20.7,
+                  "entity_uuid": "12345678-1234-5678-1234-567812345678"}
+        destination = prepare_combat_arena(commands.append, target)
+        self.assertEqual(commands, [
+            "fill -15 103 16 -7 107 24 minecraft:air",
+            "fill -15 103 16 -7 103 24 minecraft:stone",
+            "tp 12345678-1234-5678-1234-567812345678 -10.5 104 20.5",
+            "tp PovRed -10.5 104 23.5 0 0",
+        ])
+        self.assertEqual(destination, (-10.5, 104, 23.5))
+        self.assertEqual(math.dist(destination, (-10.5, 104, 20.5)), 3.0)
 
 
 class ApproachTimeoutTest(unittest.TestCase):

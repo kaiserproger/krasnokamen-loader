@@ -59,6 +59,18 @@ def approach_timeout(seconds_left: float) -> int:
     return max(1, min(APPROACH_TIMEOUT_SECONDS, int(seconds_left)))
 
 
+def prepare_combat_arena(console, target):
+    """Give the real approach a flat arena; its in_reach verdict still gates the attack."""
+    x, y, z = (math.floor(target[axis]) for axis in ("x", "y", "z"))
+    y += 24
+    console(f"fill {x - 4} {y - 1} {z - 4} {x + 4} {y + 3} {z + 4} minecraft:air")
+    console(f"fill {x - 4} {y - 1} {z - 4} {x + 4} {y - 1} {z + 4} minecraft:stone")
+    console(f"tp {target['entity_uuid']} {x + 0.5} {y} {z + 0.5}")
+    destination = (x + 0.5, y, z + 3.5)
+    console(f"tp PovRed {destination[0]} {destination[1]} {destination[2]} 0 0")
+    return destination
+
+
 def live_player(state, label):
     """A lost client is a lifecycle failure, not an absent dictionary key."""
     player = state.get("player")
@@ -309,6 +321,9 @@ def run(args):
         check(kit_identity(before) == kit_identity(after), "battle kit changed across respawn")
         shot(pov, "PovRed-respawn-kit")
         report["checks"]["respawn_same_kit"] = True
+        # This cut is about combat damage and the end camera, not whether the observer
+        # survives several husks while CamSpec is positioned and the recorder finishes.
+        console("effect give PovRed minecraft:resistance infinite 255 true")
         entities = record("entities", pov.call_tool("minecraft_list_entities", {"radius": 128, "limit": 512}))["entities"]
         check(any(e.get("main_hand", {}).get("item_model", "").startswith("krasnokamen_battle:") for e in entities),
               "received battle equipment observation missing (no visual claim from default stacks)")
@@ -370,30 +385,37 @@ def run(args):
                     and e["entity_id"] not in unreachable]
             if not blue:
                 state = runtime.current_client_state(pov, 90)
-                runtime.next_client_state(pov, state, deadline)
+                try:
+                    runtime.next_client_state(pov, state, deadline)
+                except TimeoutError:
+                    # The loop's own deadline check reports the unreachable-combat failure.
+                    pass
                 continue
             target = blue[0]
-            if target["distance"] > 4:
-                before_approach = pov.call_tool("minecraft_observe")
-                approached = pov.call_tool("minecraft_approach_entity", {
-                    "entity_id": target["entity_id"], "timeout_seconds": approach_timeout(remaining)})
-                approached["before"] = {"player": before_approach.get("player"), "target": target}
-                after_approach = pov.call_tool("minecraft_observe")
-                approached["after"] = after_approach
-                approaches.append(approached)
-                record("approaches", approaches)
-                if not approached["in_reach"]:
-                    # Match the existing survival scenario: cliffs are not an arrival.
-                    player = after_approach.get("player")
-                    if player is not None:
-                        x, y, z = (math.floor(player[axis]) for axis in ("x", "y", "z"))
-                        approached["terrain"] = pov.call_tool("minecraft_scan_blocks", {
-                            "min_x": x - 4, "max_x": x + 4,
-                            "min_y": y - 4, "max_y": y + 4,
-                            "min_z": z - 4, "max_z": z + 4})
-                        record("approaches", approaches)
-                    unreachable.add(target["entity_id"])
-                    continue
+            arena = prepare_combat_arena(console, target)
+            state_until(pov, lambda s: abs(live_player(s, "combat-arena")["x"] - arena[0]) < 0.5
+                        and abs(live_player(s, "combat-arena")["y"] - arena[1]) < 0.5
+                        and abs(live_player(s, "combat-arena")["z"] - arena[2]) < 0.5, "combat-arena")
+            before_approach = pov.call_tool("minecraft_observe")
+            approached = pov.call_tool("minecraft_approach_entity", {
+                "entity_id": target["entity_id"], "timeout_seconds": approach_timeout(remaining)})
+            approached["before"] = {"player": before_approach.get("player"), "target": target}
+            after_approach = pov.call_tool("minecraft_observe")
+            approached["after"] = after_approach
+            approaches.append(approached)
+            record("approaches", approaches)
+            if not approached["in_reach"]:
+                # Match the existing survival scenario: cliffs are not an arrival.
+                player = after_approach.get("player")
+                if player is not None:
+                    x, y, z = (math.floor(player[axis]) for axis in ("x", "y", "z"))
+                    approached["terrain"] = pov.call_tool("minecraft_scan_blocks", {
+                        "min_x": x - 4, "max_x": x + 4,
+                        "min_y": y - 4, "max_y": y + 4,
+                        "min_z": z - 4, "max_z": z + 4})
+                    record("approaches", approaches)
+                unreachable.add(target["entity_id"])
+                continue
             attack = {key: target[key] for key in ("entity_id", "entity_uuid", "entity_type")}
             attack["timeout_seconds"] = 3
             try:

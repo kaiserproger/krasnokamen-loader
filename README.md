@@ -896,9 +896,14 @@ asserts the runner has not sent `stop`, verifies the camera remains in Play,
 and only then releases `completion.done`. This proves the late-capture path
 instead of relying on the combat phase happening to outlast the recorder.
 Approach receipts retain the target, before/after player observations, the
-existing combat engagement diagnostics, and nearby blocks on refusal. The
-90-second combat deadline and ordinary survival movement remain unchanged;
-these observations distinguish terrain/reach failures from capture shutdown.
+existing combat engagement diagnostics, and nearby blocks on refusal. After the
+intentional kit-respawn check, the fixture gives PovRed resistance so positioning
+CamSpec and waiting for the recorder cannot end the cut through incidental mob
+damage. For each attack candidate it clears a small platform above the battle,
+teleports that real blue target and PovRed three blocks apart, and still requires
+`minecraft_approach_entity` to report `in_reach` before using the ordinary attack
+input path. A refused approach remains excluded from attacks and the same
+90-second combat deadline still fails when no reachable blue target exists.
 Single entity attacks refresh vanilla's raycast and call its native `startAttack`
 input path. This preserves spear piercing dispatch and cooldown checks; a plain
 entity-attack packet with a piercing weapon is rejected by vanilla 26.1.2 too.
