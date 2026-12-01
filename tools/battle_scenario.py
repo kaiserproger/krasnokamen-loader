@@ -71,6 +71,16 @@ def prepare_combat_arena(console, target):
     return destination
 
 
+def require_navigation_start(player, target):
+    """Fail the late-camera setup unless real out-of-reach navigation is required."""
+    distance = math.dist([player[axis] for axis in ("x", "y", "z")],
+                         [target[axis] for axis in ("x", "y", "z")])
+    if distance <= 4.0:
+        raise RuntimeError("java-battle-end-camera setup failed: navigation start must be > 4 blocks; "
+                           f"observed {distance:.2f}")
+    return distance
+
+
 def live_player(state, label):
     """A lost client is a lifecycle failure, not an absent dictionary key."""
     player = state.get("player")
@@ -398,13 +408,23 @@ def run(args):
                     runtime.next_client_state(pov, state, deadline)
                 continue
             target = blue[0]
+            before_approach = None
             if args.late_capture:
                 arena = prepare_combat_arena(console, target)
                 state_until(pov, lambda s: abs(live_player(s, "combat-arena")["x"] - arena[0]) < 0.5
                             and abs(live_player(s, "combat-arena")["y"] - arena[1]) < 0.5
                             and abs(live_player(s, "combat-arena")["z"] - arena[2]) < 0.5, "combat-arena")
-            if args.late_capture or target["distance"] > 4:
                 before_approach = pov.call_tool("minecraft_observe")
+                entities = pov.call_tool("minecraft_list_entities", {"radius": 16, "limit": 512})["entities"]
+                target = next((e for e in entities if e["entity_id"] == target["entity_id"]), None)
+                check(target is not None,
+                      "java-battle-end-camera setup failed: navigation target not observed after arena placement")
+                distance = require_navigation_start(before_approach["player"], target)
+                record("navigation-start", {"distance": distance,
+                       "player": before_approach["player"], "target": target})
+            if args.late_capture or target["distance"] > 4:
+                if before_approach is None:
+                    before_approach = pov.call_tool("minecraft_observe")
                 approached = pov.call_tool("minecraft_approach_entity", {
                     "entity_id": target["entity_id"], "timeout_seconds": approach_timeout(remaining)})
                 approached["before"] = {"player": before_approach.get("player"), "target": target}

@@ -11,7 +11,7 @@ from unittest import mock
 import battle_scenario
 from battle_scenario import (
     approach_timeout, battle_model_errors, complete_after_capture, live_player,
-    pack_loaded_once_per_connection, prepare_combat_arena, seed_report,
+    pack_loaded_once_per_connection, prepare_combat_arena, require_navigation_start, seed_report,
 )
 
 
@@ -220,6 +220,17 @@ class CombatArenaTest(unittest.TestCase):
         ])
         self.assertEqual(destination, (-10.5, 104, 26.5))
         self.assertEqual(math.dist(destination, (-10.5, 104, 20.5)), 6.0)
+
+    def test_three_block_preimage_fails_the_navigation_setup(self):
+        player = {"x": -10.5, "y": 104, "z": 23.5}
+        target = {"x": -10.5, "y": 104, "z": 20.5}
+        with self.assertRaisesRegex(RuntimeError, "navigation start must be > 4 blocks; observed 3.00"):
+            require_navigation_start(player, target)
+
+    def test_six_block_candidate_satisfies_the_navigation_setup(self):
+        player = {"x": -10.5, "y": 104, "z": 26.5}
+        target = {"x": -10.5, "y": 104, "z": 20.5}
+        self.assertEqual(require_navigation_start(player, target), 6.0)
 
 
 class ApproachTimeoutTest(unittest.TestCase):

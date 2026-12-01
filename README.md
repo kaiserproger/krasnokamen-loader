@@ -900,9 +900,10 @@ existing combat engagement diagnostics, and nearby blocks on refusal. Only the
 late-camera cut gives PovRed resistance after the intentional kit-respawn check,
 so positioning CamSpec and waiting for the recorder cannot end the cut through
 incidental mob damage. That cut clears a platform above the battle and teleports
-the real blue target and PovRed six blocks apart; `minecraft_approach_entity`
-must still navigate from outside attack range and report `in_reach` before the
-ordinary attack input path runs. A refused approach remains excluded from
+the real blue target and PovRed six blocks apart. Fresh post-placement observations
+must prove their start distance is strictly greater than four blocks or the setup
+fails before navigation; `minecraft_approach_entity` must then report `in_reach`
+before the ordinary attack input path runs. A refused approach remains excluded from
 attacks and the same 90-second combat deadline still fails when no reachable
 blue target exists. The non-camera functional scenario retains its original
 survival conditions and only approaches targets already more than four blocks
