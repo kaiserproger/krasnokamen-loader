@@ -207,19 +207,19 @@ class PackLoadedOncePerConnectionTest(unittest.TestCase):
 
 
 class CombatArenaTest(unittest.TestCase):
-    def test_flat_arena_preserves_a_real_three_block_approach(self):
+    def test_flat_arena_preserves_a_real_six_block_approach(self):
         commands = []
         target = {"x": -10.2, "y": 80.9, "z": 20.7,
                   "entity_uuid": "12345678-1234-5678-1234-567812345678"}
         destination = prepare_combat_arena(commands.append, target)
         self.assertEqual(commands, [
-            "fill -15 103 16 -7 107 24 minecraft:air",
-            "fill -15 103 16 -7 103 24 minecraft:stone",
+            "fill -19 103 12 -3 107 28 minecraft:air",
+            "fill -19 103 12 -3 103 28 minecraft:stone",
             "tp 12345678-1234-5678-1234-567812345678 -10.5 104 20.5",
-            "tp PovRed -10.5 104 23.5 0 0",
+            "tp PovRed -10.5 104 26.5 0 0",
         ])
-        self.assertEqual(destination, (-10.5, 104, 23.5))
-        self.assertEqual(math.dist(destination, (-10.5, 104, 20.5)), 3.0)
+        self.assertEqual(destination, (-10.5, 104, 26.5))
+        self.assertEqual(math.dist(destination, (-10.5, 104, 20.5)), 6.0)
 
 
 class ApproachTimeoutTest(unittest.TestCase):
