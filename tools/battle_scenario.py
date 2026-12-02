@@ -335,10 +335,6 @@ def run(args):
         check(kit_identity(before) == kit_identity(after), "battle kit changed across respawn")
         shot(pov, "PovRed-respawn-kit")
         report["checks"]["respawn_same_kit"] = True
-        if args.late_capture:
-            # This cut is about combat damage and the end camera, not whether the observer
-            # survives several husks while CamSpec is positioned and the recorder finishes.
-            console("effect give PovRed minecraft:resistance infinite 255 true")
         entities = record("entities", pov.call_tool("minecraft_list_entities", {"radius": 128, "limit": 512}))["entities"]
         check(any(e.get("main_hand", {}).get("item_model", "").startswith("krasnokamen_battle:") for e in entities),
               "received battle equipment observation missing (no visual claim from default stacks)")
