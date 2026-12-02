@@ -326,6 +326,10 @@ def run(args):
         shot(pov, "PovRed-death")
         pov.call_tool("minecraft_respawn", {"timeout_seconds": 60})
         server_line("Battle live respawned: PovRed")
+        if args.late_capture:
+            # Keep the respawn/kit probe above unprotected. This effect covers
+            # only the disposable PovRed's pre-capture work.
+            console(f"effect give PovRed minecraft:resistance {args.duration + 240} 4 true")
         state_until(pov, lambda s: s.get("in_play") and s.get("player", {}).get("health", 0) > 0, "respawn")
         after = record("kit-after", kit(pov))
         check(kit_identity(before) == kit_identity(after), "battle kit changed across respawn")
@@ -504,6 +508,15 @@ def run(args):
                       "java-battle-end-camera assertion failed: server_alive_before_capture")
                 return marker.is_file(), None
             runtime.wait_for_path_condition(marker, args.duration + 240, ready, process=server)
+            state = record("PovRed-at-capture-cut", runtime.current_client_state(pov, 30))
+            if state.get("screen", {}).get("class", "").endswith(".DeathScreen"):
+                report["checks"]["pre_capture_setup"] = False
+                raise RuntimeError("java-battle-end-camera assertion failed: pre_capture_setup (PovRed died before capture)")
+            player = live_player(state, "PovRed-at-capture-cut")
+            check(player["health"] > 0, "PovRed health update not settled at capture cut")
+            report["checks"]["pre_capture_setup"] = True
+            console("effect clear PovRed minecraft:resistance")
+            ready()
             record("end-camera-ready", {"marker": str(marker), "server_alive": True})
 
         def final_capture():
@@ -515,10 +528,12 @@ def run(args):
                                wait_capture_ready if args.late_capture else None)
         rc = server.wait(timeout=args.duration + 240)
         check(rc == 0, f"battle runner failed: {rc}")
-        counter = subprocess.run([sys.executable, str(args.hit_counter), str(battle)], capture_output=True, text=True, check=True)
-        (artifact / "povred-hits.json").write_text(counter.stdout)
-        hits = record("server-damage-events", json.loads(counter.stdout))
-        report["checks"]["server_damage_events"] = hits.get("soldier_hits", 0) > 0
+        if args.hit_counter is not None:
+            counter = subprocess.run([sys.executable, str(args.hit_counter), str(battle)],
+                                     capture_output=True, text=True, check=True)
+            (artifact / "povred-hits.json").write_text(counter.stdout)
+            hits = record("server-damage-events", json.loads(counter.stdout))
+            report["checks"]["server_damage_events"] = hits.get("soldier_hits", 0) > 0
         record("pack-statuses", pack_statuses)
         report["checks"]["resource_pack"] = pack_loaded_once_per_connection(pack_statuses)
         check(report["checks"]["resource_pack"],
@@ -534,16 +549,23 @@ def run(args):
                 runner_tail = stream.read().decode(errors="replace").strip()
             if runner_tail:
                 report["error"] += f"\nbattle-runner.log tail:\n{runner_tail}"
-        print(report["error"], file=sys.stderr, flush=True)
         for name, (_, client) in zip(("PovRed", "CamSpec"), clients):
             if client is not None:
                 try:
-                    record(name + "-failure-state", client.call_tool("minecraft_observe"))
+                    state = record(name + "-failure-state", client.call_tool("minecraft_observe"))
+                    if (name == "PovRed" and args.late_capture
+                            and "respawn" in report["observations"]
+                            and "end-camera-ready" not in report["observations"]
+                            and state.get("screen", {}).get("class", "").endswith(".DeathScreen")):
+                        report["checks"]["pre_capture_setup"] = False
+                        report["error"] = ("RuntimeError: java-battle-end-camera assertion failed: pre_capture_setup"
+                                           f" (PovRed died before capture): {error}")
                     path = artifact / "screenshots" / (name + "-failure.png")
                     client.call_tool("minecraft_screenshot", {"path": str(path)})
                     report["screenshots"].append(str(path))
                 except Exception as capture_error:
                     report.setdefault("capture_errors", []).append(str(capture_error))
+        print(report["error"], file=sys.stderr, flush=True)
         return 1
     finally:
         for process, client in reversed(clients):
@@ -572,13 +594,17 @@ def main():
     parser.add_argument("--recorder-data", type=Path, required=True)
     parser.add_argument("--world", type=Path, required=True)
     parser.add_argument("--pack-root", type=Path, required=True)
-    parser.add_argument("--hit-counter", type=Path, required=True)
+    parser.add_argument("--hit-counter", type=Path,
+                        help="verify server damage events with the external performance counter")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--duration", type=int, default=150)
     parser.add_argument("--late-capture", action="store_true",
                         help="wait for completion.ready before the final screenshot and completion.done")
     parser.add_argument("--pack-preference", choices=("prompt", "enabled"), default="enabled")
-    return run(parser.parse_args())
+    args = parser.parse_args()
+    if not args.late_capture and args.hit_counter is None:
+        parser.error("--hit-counter is required for a non-camera battle")
+    return run(args)
 
 
 if __name__ == "__main__":
