@@ -6,6 +6,8 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -96,6 +98,50 @@ final class MinecraftActionAccess {
                 drop.asType(MethodType.methodType(Object.class, Object.class, Object.class, boolean.class)));
         } catch (ReflectiveOperationException failure) {
             throw new IllegalStateException("unsupported native player action API: " + player.getName(), failure);
+        }
+    }
+
+    /** Packet accessors changed names between retained and canonical clients. */
+    static final class PredictionSequence {
+        private static final MethodHandle USE_ITEM_ON = resolve(ServerboundUseItemOnPacket.class);
+        private static final MethodHandle USE_ITEM = resolve(ServerboundUseItemPacket.class);
+
+        private PredictionSequence() {
+        }
+
+        static int of(ServerboundUseItemOnPacket packet) {
+            return invoke(USE_ITEM_ON, packet);
+        }
+
+        static int of(ServerboundUseItemPacket packet) {
+            return invoke(USE_ITEM, packet);
+        }
+
+        private static int invoke(MethodHandle accessor, Object packet) {
+            try {
+                return (int) accessor.invokeExact(packet);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("reading native prediction sequence from " + packet.getClass().getName(),
+                    failure);
+            }
+        }
+
+        private static MethodHandle resolve(Class<?> packet) {
+            try {
+                var lookup = MethodHandles.publicLookup();
+                var signature = MethodType.methodType(int.class);
+                MethodHandle accessor;
+                try {
+                    accessor = lookup.findVirtual(packet, "sequence", signature);
+                } catch (NoSuchMethodException modern) {
+                    accessor = lookup.findVirtual(packet, "getSequence", signature);
+                }
+                return accessor.asType(MethodType.methodType(int.class, Object.class));
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException(
+                    "unsupported native prediction sequence API on " + packet.getName()
+                        + ": expected sequence()I or getSequence()I", failure);
+            }
         }
     }
 

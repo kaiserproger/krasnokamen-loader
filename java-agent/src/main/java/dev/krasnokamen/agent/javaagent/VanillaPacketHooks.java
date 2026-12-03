@@ -12,9 +12,9 @@ public final class VanillaPacketHooks {
 
     public static void beforeSend(Object packet) {
         if (packet instanceof ServerboundUseItemOnPacket use) {
-            ClientStateEvents.publishPredictionSubmission("USE_ITEM_ON", use.sequence());
+            ClientStateEvents.publishPredictionSubmission("USE_ITEM_ON", MinecraftActionAccess.PredictionSequence.of(use));
         } else if (packet instanceof ServerboundUseItemPacket use) {
-            ClientStateEvents.publishPredictionSubmission("USE_ITEM", use.sequence());
+            ClientStateEvents.publishPredictionSubmission("USE_ITEM", MinecraftActionAccess.PredictionSequence.of(use));
         } else if (packet instanceof ServerboundPlayerActionPacket action) {
             var kind = action.getAction();
             if (kind == ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK

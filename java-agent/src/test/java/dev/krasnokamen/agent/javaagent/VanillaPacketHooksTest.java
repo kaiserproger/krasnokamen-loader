@@ -44,6 +44,10 @@ final class VanillaPacketHooksTest {
         VanillaPacketHooks.beforeSend(new ServerboundPlayerActionPacket(
             ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos, Direction.UP, 702
         ));
+        VanillaPacketHooks.beforeSend(new ServerboundUseItemPacket(
+            InteractionHand.OFF_HAND, 0x12345678, 0.0f, 0.0f
+        ));
+        VanillaPacketHooks.beforeSend(new ServerboundUseItemOnPacket(InteractionHand.OFF_HAND, hit, 0x23456789));
 
         var pendingJournal = ClientStateEvents.predictionJournal();
         assertSubmission(submission(pendingJournal, "USE_ITEM", 699), "USE_ITEM", 699, null);
@@ -51,6 +55,8 @@ final class VanillaPacketHooksTest {
         assertSubmission(submission(pendingJournal, "START_DESTROY_BLOCK", 701), "START_DESTROY_BLOCK", 701, null);
         assertSubmission(submission(pendingJournal, "ABORT_DESTROY_BLOCK", 0), "ABORT_DESTROY_BLOCK", 0, null);
         assertSubmission(submission(pendingJournal, "STOP_DESTROY_BLOCK", 702), "STOP_DESTROY_BLOCK", 702, null);
+        assertSubmission(submission(pendingJournal, "USE_ITEM", 0x12345678), "USE_ITEM", 0x12345678, null);
+        assertSubmission(submission(pendingJournal, "USE_ITEM_ON", 0x23456789), "USE_ITEM_ON", 0x23456789, null);
         assertEquals(previousAck, pendingJournal.appliedAckSequence());
         var scenarioClient = new MinecraftScenarioClient(null);
         assertFalse(scenarioClient.waitForUseAcknowledgement(new ScenarioUseResult("PASS"), Duration.ZERO));
