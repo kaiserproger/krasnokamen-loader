@@ -21,6 +21,7 @@ dependencies {
     compileOnly("org.jspecify:jspecify:1.0.0")
     testRuntimeOnly(files(file(testClientJar.get())))
     testCompileOnly(files(clientJar))
+    testCompileOnly("io.netty:netty-buffer:4.2.7.Final")
     testImplementation("com.google.code.gson:gson:2.11.0")
     testRuntimeOnly("com.mojang:logging:1.7.12")
     testRuntimeOnly("com.mojang:authlib:${providers.gradleProperty("krasnokamen.testAuthlibVersion").getOrElse("10.0.77")}")

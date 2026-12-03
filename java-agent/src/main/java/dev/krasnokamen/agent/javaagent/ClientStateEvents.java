@@ -4,6 +4,7 @@ import net.minecraft.resources.Identifier;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -12,8 +13,15 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public final class ClientStateEvents {
     private static final int MAX_ITEM_TAKEN_EVENTS = 64;
+    private static final int MAX_PREDICTION_SUBMISSIONS = 256;
     private static final int MAX_SYSTEM_CHAT_RECEIPTS = 4096;
+    private static final ArrayDeque<TrackedPrediction> PREDICTION_SUBMISSIONS = new ArrayDeque<>();
     private static final ArrayDeque<String> SYSTEM_CHAT_RECEIPTS = new ArrayDeque<>();
+    private static final ThreadLocal<Boolean> PRE_TICK_ACTIONS = new ThreadLocal<>();
+    private static long droppedPredictionSubmissions;
+    private static long predictionSubmissionVersion;
+    private static long clientLevelGeneration;
+    private static int currentPredictionSequence;
     private static long droppedSystemChatReceipts;
     private static final Identifier SHIELD_BLOCK_SOUND = Identifier.parse("minecraft:item.shield.block");
     private static final ReentrantLock LOCK = new ReentrantLock();
@@ -30,9 +38,46 @@ public final class ClientStateEvents {
     private static long healthVersion;
     private static long shieldBlockVersion;
     private static long serverTimeVersion;
-    private static long blockChangeAckVersion;
     private static long containerPacketVersion;
     private static long serverGameTime = Long.MIN_VALUE;
+    private static Integer appliedBlockAckSequence;
+    private static Long appliedBlockAckLevelGeneration;
+
+    private static final class TrackedPrediction {
+        private final long id;
+        private final long levelGeneration;
+        private final String action;
+        private final int submittedSequence;
+        private final boolean preTick;
+        private Integer appliedAckSequence;
+
+        private TrackedPrediction(long id, long levelGeneration, String action, int submittedSequence, boolean preTick) {
+            this.id = id;
+            this.levelGeneration = levelGeneration;
+            this.action = action;
+            this.submittedSequence = submittedSequence;
+            this.preTick = preTick;
+        }
+    }
+
+    public record PredictionSubmission(
+        long id,
+        long levelGeneration,
+        String action,
+        int submittedSequence,
+        boolean preTick,
+        Integer appliedAckSequence
+    ) {
+    }
+
+    public record PredictionJournal(
+        List<PredictionSubmission> submissions,
+        long levelGeneration,
+        Integer appliedAckSequence,
+        Long appliedAckLevelGeneration,
+        long droppedSubmissions
+    ) {
+    }
 
     private ClientStateEvents() {
     }
@@ -82,10 +127,62 @@ public final class ClientStateEvents {
         }
     }
 
-    public static long blockChangeAckVersion() {
+    public static long predictionSubmissionVersion() {
         LOCK.lock();
         try {
-            return blockChangeAckVersion;
+            return predictionSubmissionVersion;
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    public static PredictionJournal predictionJournal() {
+        LOCK.lock();
+        try {
+            List<PredictionSubmission> submissions = new ArrayList<>(PREDICTION_SUBMISSIONS.size());
+            for (TrackedPrediction prediction : PREDICTION_SUBMISSIONS) {
+                submissions.add(new PredictionSubmission(
+                    prediction.id,
+                    prediction.levelGeneration,
+                    prediction.action,
+                    prediction.submittedSequence,
+                    prediction.preTick,
+                    prediction.appliedAckSequence
+                ));
+            }
+            return new PredictionJournal(
+                List.copyOf(submissions),
+                clientLevelGeneration,
+                appliedBlockAckSequence,
+                appliedBlockAckLevelGeneration,
+                droppedPredictionSubmissions
+            );
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    public static PredictionSubmission latestPredictionSubmission(long observedVersion, String action) {
+        LOCK.lock();
+        try {
+            var iterator = PREDICTION_SUBMISSIONS.descendingIterator();
+            while (iterator.hasNext()) {
+                TrackedPrediction prediction = iterator.next();
+                if (prediction.id <= observedVersion) {
+                    return null;
+                }
+                if (prediction.action.equals(action)) {
+                    return new PredictionSubmission(
+                        prediction.id,
+                        prediction.levelGeneration,
+                        prediction.action,
+                        prediction.submittedSequence,
+                        prediction.preTick,
+                        prediction.appliedAckSequence
+                    );
+                }
+            }
+            return null;
         } finally {
             LOCK.unlock();
         }
@@ -150,6 +247,31 @@ public final class ClientStateEvents {
         }
     }
 
+    public static void publishClientLevelBoundary() {
+        LOCK.lock();
+        try {
+            clientLevelGeneration += 1;
+            currentPredictionSequence = 0;
+            PREDICTION_SUBMISSIONS.clear();
+            appliedBlockAckSequence = null;
+            appliedBlockAckLevelGeneration = null;
+            stateVersion += 1;
+            STATE_CHANGED.signalAll();
+            TICK_OR_STATE_CHANGED.signalAll();
+            BLOCK_CHANGE_ACKED.signalAll();
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    public static void beginPreTickActions() {
+        PRE_TICK_ACTIONS.set(Boolean.TRUE);
+    }
+
+    public static void endPreTickActions() {
+        PRE_TICK_ACTIONS.remove();
+    }
+
     public static void publishTick() {
         LOCK.lock();
         try {
@@ -197,10 +319,42 @@ public final class ClientStateEvents {
         }
     }
 
-    public static void publishBlockChangeAck() {
+    public static void publishPredictionSubmission(String action, int submittedSequence) {
+        java.util.Objects.requireNonNull(action);
         LOCK.lock();
         try {
-            blockChangeAckVersion += 1;
+            if (PREDICTION_SUBMISSIONS.size() == MAX_PREDICTION_SUBMISSIONS) {
+                PREDICTION_SUBMISSIONS.removeFirst();
+                droppedPredictionSubmissions += 1;
+            }
+            PREDICTION_SUBMISSIONS.addLast(new TrackedPrediction(
+                ++predictionSubmissionVersion,
+                clientLevelGeneration,
+                action,
+                submittedSequence,
+                PRE_TICK_ACTIONS.get() == Boolean.TRUE
+            ));
+            currentPredictionSequence = Math.max(currentPredictionSequence, submittedSequence);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    public static void publishBlockChangeAck(int sequence) {
+        LOCK.lock();
+        try {
+            if (sequence > currentPredictionSequence) {
+                return;
+            }
+            appliedBlockAckSequence = sequence;
+            appliedBlockAckLevelGeneration = clientLevelGeneration;
+            for (TrackedPrediction prediction : PREDICTION_SUBMISSIONS) {
+                if (prediction.levelGeneration == clientLevelGeneration
+                    && prediction.appliedAckSequence == null
+                    && prediction.submittedSequence <= sequence) {
+                    prediction.appliedAckSequence = sequence;
+                }
+            }
             BLOCK_CHANGE_ACKED.signalAll();
         } finally {
             LOCK.unlock();
@@ -330,18 +484,35 @@ public final class ClientStateEvents {
         }
     }
 
-    public static boolean awaitBlockChangeAck(long observedVersion, Duration timeout)
+    public static boolean awaitPredictionAcknowledgement(long submissionId, Duration timeout)
         throws InterruptedException {
         long remainingNanos = timeout.toNanos();
         LOCK.lockInterruptibly();
         try {
-            while (blockChangeAckVersion == observedVersion && remainingNanos > 0L) {
+            while (remainingNanos > 0L) {
+                TrackedPrediction prediction = predictionById(submissionId);
+                if (prediction == null) {
+                    return false;
+                }
+                if (prediction.appliedAckSequence != null) {
+                    return true;
+                }
                 remainingNanos = BLOCK_CHANGE_ACKED.awaitNanos(remainingNanos);
             }
-            return blockChangeAckVersion != observedVersion;
+            TrackedPrediction prediction = predictionById(submissionId);
+            return prediction != null && prediction.appliedAckSequence != null;
         } finally {
             LOCK.unlock();
         }
+    }
+
+    private static TrackedPrediction predictionById(long submissionId) {
+        for (TrackedPrediction prediction : PREDICTION_SUBMISSIONS) {
+            if (prediction.id == submissionId) {
+                return prediction;
+            }
+        }
+        return null;
     }
 
     public static boolean awaitContainerPacket(long observedVersion, Duration timeout)

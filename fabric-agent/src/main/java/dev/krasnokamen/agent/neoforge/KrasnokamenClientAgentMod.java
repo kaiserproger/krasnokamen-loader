@@ -33,14 +33,14 @@ public final class KrasnokamenClientAgentMod {
     }
 
     private static void onClientLogin(ClientPlayerNetworkEvent.LoggingIn event) {
-        ClientStateEvents.publishState();
+        ClientStateEvents.publishClientLevelBoundary();
     }
 
     private static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
-        ClientStateEvents.publishState();
+        ClientStateEvents.publishClientLevelBoundary();
     }
 
     private static void onClientClone(ClientPlayerNetworkEvent.Clone event) {
-        ClientStateEvents.publishState();
+        ClientStateEvents.publishClientLevelBoundary();
     }
 }

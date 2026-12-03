@@ -13,6 +13,7 @@ import org.objectweb.asm.Opcodes;
 final class VanillaEventTransformer implements ClassFileTransformer {
     private static final String EVENTS = "dev/krasnokamen/agent/javaagent/ClientStateEvents";
     private static final String HOOKS = "dev/krasnokamen/agent/javaagent/VanillaPacketHooks";
+    private static final String SCENARIO = "dev/krasnokamen/agent/javaagent/MinecraftScenarioClient";
     private static final Set<String> PACKET_HANDLERS = Set.of(
         "handleSetEntityData", "handleSetEquipment", "handleBlockChangedAck",
         "handleTakeItemEntity", "handleSetTime", "handleSetHealth", "handleSoundEntityEvent",
@@ -26,6 +27,7 @@ final class VanillaEventTransformer implements ClassFileTransformer {
         if (!"net/minecraft/network/PacketProcessor$ListenerAndPacket".equals(name)
             && !"net/minecraft/client/Minecraft".equals(name)
             && !"net/minecraft/client/gui/Gui".equals(name)
+            && !"net/minecraft/client/multiplayer/ClientCommonPacketListenerImpl".equals(name)
             && !"net/minecraft/client/multiplayer/ClientPacketListener".equals(name)) {
             return null;
         }
@@ -38,6 +40,10 @@ final class VanillaEventTransformer implements ClassFileTransformer {
                 MethodVisitor visitor = super.visitMethod(access, method, desc, signature, exceptions);
                 boolean packet = name.endsWith("/ClientPacketListener") && PACKET_HANDLERS.contains(method)
                     && desc.startsWith("(Lnet/minecraft/network/protocol/game/") && desc.endsWith(")V");
+                boolean outbound = name.endsWith("/ClientCommonPacketListenerImpl")
+                    && method.equals("send") && desc.equals("(Lnet/minecraft/network/protocol/Packet;)V");
+                boolean preTick = name.equals("net/minecraft/client/Minecraft")
+                    && method.equals("tick") && desc.equals("()V");
                 String event = null;
                 if (name.endsWith("/PacketProcessor$ListenerAndPacket") && method.equals("handle") && desc.equals("()V")) {
                     event = "publishState";
@@ -45,16 +51,29 @@ final class VanillaEventTransformer implements ClassFileTransformer {
                     if (name.equals("net/minecraft/client/Minecraft") && method.equals("tick") && desc.equals("()V")) {
                         event = "publishTick";
                     }
-                    if ((method.equals("setLevel") || method.equals("clearClientLevel")
-                        || method.equals("setScreen") || method.equals("setOverlay"))
-                        && desc.endsWith(")V")) event = "publishState";
+                    if (((method.equals("setLevel") || method.equals("clearClientLevel"))
+                        && desc.endsWith(")V"))
+                        || (method.equals("disconnect")
+                            && desc.equals("(Lnet/minecraft/client/gui/screens/Screen;ZZ)V"))) {
+                        event = "publishClientLevelBoundary";
+                    } else if ((method.equals("setScreen") || method.equals("setOverlay"))
+                        && desc.endsWith(")V")) {
+                        event = "publishState";
+                    }
                 }
-                if (!packet && event == null) return visitor;
+                if (!packet && !outbound && event == null) return visitor;
                 final String eventName = event;
                 return new MethodVisitor(Opcodes.ASM9, visitor) {
                     @Override
                     public void visitCode() {
                         super.visitCode();
+                        if (preTick) {
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, SCENARIO, "runPreTickActions", "()V", false);
+                        }
+                        if (outbound) {
+                            super.visitVarInsn(Opcodes.ALOAD, 1);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, HOOKS, "beforeSend", "(Ljava/lang/Object;)V", false);
+                        }
                         if (packet && method.equals("handleTakeItemEntity")) {
                             super.visitVarInsn(Opcodes.ALOAD, 1);
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, HOOKS, "beforePacket", "(Ljava/lang/Object;)V", false);

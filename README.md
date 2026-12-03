@@ -494,6 +494,19 @@ inventory waits do not depend on polling or a mod loader.
 `received_system_chat`, with `dropped_system_chat` reporting loss beyond its 4096
 receipt bound. It preserves duplicates and packet order independently of GUI
 history; matrix input fences reject a journal with lost receipts.
+The same observation exposes `prediction_journal`, bounded to 256 outbound use
+and mining submissions with `dropped_prediction_journal` reporting evictions.
+Each entry has a stable `submission_id`, the exact `action` and
+`submitted_sequence`, plus its `level_generation` and whether it ran in the
+actual `pre_tick` automation hook. `applied_ack_sequence` and
+`applied_ack_level_generation` appear only after that submission is covered by
+an applied `ClientboundBlockChangedAckPacket`. Level setup, ordinary disconnect
+and teardown advance `prediction_level_generation` and clear the prior world's
+submissions and ACK; an ACK beyond the new level's actual prediction sequence is
+rejected as stale.
+The top-level `block_ack_sequence` and `block_ack_level_generation` describe the
+latest accepted applied ACK and are absent before any such packet in this level,
+never a generic event version or a substituted token.
 `minecraft_list_entities` reports experience-orb `value` from the runtime's
 synced `DATA_VALUE` accessor. It does not report `Count`: multiplicity is
 server-only NBT, so matrix conservation queries `Value` and `Count` by each

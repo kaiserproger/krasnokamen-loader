@@ -1,5 +1,6 @@
 package dev.krasnokamen.agent.javaagent;
 
+import com.google.gson.JsonObject;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
@@ -243,24 +244,82 @@ final class ClientStateEventsTest {
     }
 
     @Test
-    void blockChangeAcknowledgementWakesDedicatedWaiter() throws Exception {
-        long observedVersion = ClientStateEvents.blockChangeAckVersion();
+    void appliedBlockChangeAckWakesOnlyItsExactPredictionWaiter() throws Exception {
+        long submissionVersion = ClientStateEvents.predictionSubmissionVersion();
+        ClientStateEvents.publishPredictionSubmission("USE_ITEM_ON", 73);
+        var prediction = ClientStateEvents.latestPredictionSubmission(submissionVersion, "USE_ITEM_ON");
+        assertTrue(prediction != null);
+        assertFalse(ClientStateEvents.awaitPredictionAcknowledgement(prediction.id(), Duration.ZERO));
         CompletableFuture<Boolean> waiter = CompletableFuture.supplyAsync(() -> {
             try {
-                return ClientStateEvents.awaitBlockChangeAck(
-                    observedVersion,
-                    Duration.ofSeconds(1)
-                );
+                return ClientStateEvents.awaitPredictionAcknowledgement(prediction.id(), Duration.ofSeconds(1));
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(error);
             }
         });
 
-        ClientStateEvents.publishBlockChangeAck();
+        ClientStateEvents.publishBlockChangeAck(72);
+        assertFalse(ClientStateEvents.awaitPredictionAcknowledgement(prediction.id(), Duration.ZERO));
+        ClientStateEvents.publishBlockChangeAck(73);
 
         assertTrue(waiter.get(1, TimeUnit.SECONDS));
-        assertEquals(observedVersion + 1, ClientStateEvents.blockChangeAckVersion());
+        assertEquals(73, ClientStateEvents.predictionJournal().appliedAckSequence());
+    }
+
+    @Test
+    void levelBoundaryRejectsOldWorldAckAndRequiresANewLevelAck() throws Exception {
+        long oldCursor = ClientStateEvents.predictionSubmissionVersion();
+        ClientStateEvents.publishPredictionSubmission("USE_ITEM_ON", 900);
+        var oldPrediction = ClientStateEvents.latestPredictionSubmission(oldCursor, "USE_ITEM_ON");
+        ClientStateEvents.publishBlockChangeAck(900);
+        long oldGeneration = ClientStateEvents.predictionJournal().levelGeneration();
+        assertEquals(900, ClientStateEvents.predictionJournal().appliedAckSequence());
+        assertEquals(oldGeneration, ClientStateEvents.predictionJournal().appliedAckLevelGeneration());
+        assertTrue(ClientStateEvents.awaitPredictionAcknowledgement(oldPrediction.id(), Duration.ZERO));
+
+        ClientStateEvents.publishClientLevelBoundary();
+        var boundary = ClientStateEvents.predictionJournal();
+        assertEquals(oldGeneration + 1, boundary.levelGeneration());
+        assertTrue(boundary.submissions().isEmpty());
+        assertEquals(null, boundary.appliedAckSequence());
+        assertEquals(null, boundary.appliedAckLevelGeneration());
+        assertFalse(ClientStateEvents.awaitPredictionAcknowledgement(oldPrediction.id(), Duration.ZERO));
+
+        long newCursor = ClientStateEvents.predictionSubmissionVersion();
+        ClientStateEvents.publishPredictionSubmission("USE_ITEM_ON", 1);
+        var newPrediction = ClientStateEvents.latestPredictionSubmission(newCursor, "USE_ITEM_ON");
+        assertEquals(oldGeneration + 1, newPrediction.levelGeneration());
+        assertEquals(null, newPrediction.appliedAckSequence());
+        JsonObject pendingObservation = new JsonObject();
+        MinecraftClientObservation.addPredictionJournal(pendingObservation);
+        assertFalse(pendingObservation.has("block_ack_sequence"));
+
+        ClientStateEvents.publishBlockChangeAck(900);
+        var stale = ClientStateEvents.predictionJournal();
+        assertEquals(null, stale.appliedAckSequence());
+        assertEquals(null, submission(stale, newPrediction.id()).appliedAckSequence());
+        assertFalse(ClientStateEvents.awaitPredictionAcknowledgement(newPrediction.id(), Duration.ZERO));
+        JsonObject staleObservation = new JsonObject();
+        MinecraftClientObservation.addPredictionJournal(staleObservation);
+        assertFalse(staleObservation.has("block_ack_sequence"));
+
+        ClientStateEvents.publishBlockChangeAck(1);
+        var acknowledged = ClientStateEvents.predictionJournal();
+        assertEquals(1, acknowledged.appliedAckSequence());
+        assertEquals(oldGeneration + 1, acknowledged.appliedAckLevelGeneration());
+        assertEquals(1, submission(acknowledged, newPrediction.id()).appliedAckSequence());
+        assertTrue(ClientStateEvents.awaitPredictionAcknowledgement(newPrediction.id(), Duration.ZERO));
+    }
+
+    private static ClientStateEvents.PredictionSubmission submission(
+        ClientStateEvents.PredictionJournal journal,
+        long submissionId
+    ) {
+        return journal.submissions().stream()
+            .filter(submission -> submission.id() == submissionId)
+            .findFirst()
+            .orElseThrow();
     }
 
     @Test

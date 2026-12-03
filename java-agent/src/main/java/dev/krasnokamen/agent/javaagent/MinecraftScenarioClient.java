@@ -125,38 +125,43 @@ public final class MinecraftScenarioClient implements ScenarioClient {
     }
 
     public static void runPreTickActions() {
-        BlockBreakAutomation action = ACTIVE_BLOCK_BREAK.get();
-        if (action == null) {
-            return;
-        }
-
+        ClientStateEvents.beginPreTickActions();
         try {
-            Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft.player == null || minecraft.level == null || minecraft.gameMode == null) {
+            BlockBreakAutomation action = ACTIVE_BLOCK_BREAK.get();
+            if (action == null) {
                 return;
             }
-            if (MinecraftGuiAccess.screen(minecraft) != null) {
-                return;
-            }
-            BlockHitResult hit = hitResult(action.target);
-            minecraft.hitResult = hit;
-            minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, hit.getLocation());
-            minecraft.options.keyAttack.setDown(true);
-            if (!action.startSent) {
-                action.startSent = true;
-                minecraft.gameMode.startDestroyBlock(pos(action.target), action.face);
-                MinecraftActionAccess.swing(minecraft.player, InteractionHand.MAIN_HAND);
-                action.started.complete(null);
-            } else {
-                action.continueCalls++;
-                if (minecraft.gameMode.continueDestroyBlock(pos(action.target), action.face)) {
-                    action.continueAccepted++;
-                    MinecraftActionAccess.swing(minecraft.player, InteractionHand.MAIN_HAND);
+
+            try {
+                Minecraft minecraft = Minecraft.getInstance();
+                if (minecraft.player == null || minecraft.level == null || minecraft.gameMode == null) {
+                    return;
                 }
+                if (MinecraftGuiAccess.screen(minecraft) != null) {
+                    return;
+                }
+                BlockHitResult hit = hitResult(action.target);
+                minecraft.hitResult = hit;
+                minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, hit.getLocation());
+                minecraft.options.keyAttack.setDown(true);
+                if (!action.startSent) {
+                    action.startSent = true;
+                    minecraft.gameMode.startDestroyBlock(pos(action.target), action.face);
+                    MinecraftActionAccess.swing(minecraft.player, InteractionHand.MAIN_HAND);
+                    action.started.complete(null);
+                } else {
+                    action.continueCalls++;
+                    if (minecraft.gameMode.continueDestroyBlock(pos(action.target), action.face)) {
+                        action.continueAccepted++;
+                        MinecraftActionAccess.swing(minecraft.player, InteractionHand.MAIN_HAND);
+                    }
+                }
+            } catch (RuntimeException error) {
+                ACTIVE_BLOCK_BREAK.compareAndSet(action, null);
+                action.started.completeExceptionally(error);
             }
-        } catch (RuntimeException error) {
-            ACTIVE_BLOCK_BREAK.compareAndSet(action, null);
-            action.started.completeExceptionally(error);
+        } finally {
+            ClientStateEvents.endPreTickActions();
         }
     }
 
@@ -244,7 +249,7 @@ public final class MinecraftScenarioClient implements ScenarioClient {
     public ScenarioUseResult useItemOn(ScenarioBlockTarget clicked, ScenarioHeldItem heldItem) throws Exception {
         return executor.callOnClientThread(() -> {
             Minecraft minecraft = requireInPlay();
-            long ackVersion = ClientStateEvents.blockChangeAckVersion();
+            long predictionVersion = ClientStateEvents.predictionSubmissionVersion();
             BlockHitResult hit = hitResult(clicked);
             minecraft.hitResult = hit;
             minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, hit.getLocation());
@@ -254,7 +259,10 @@ public final class MinecraftScenarioClient implements ScenarioClient {
                 hit
             );
             MinecraftActionAccess.swing(minecraft.player, InteractionHand.MAIN_HAND);
-            return new ScenarioUseResult(result.toString(), ackVersion);
+            return new ScenarioUseResult(
+                result.toString(),
+                ClientStateEvents.latestPredictionSubmission(predictionVersion, "USE_ITEM_ON")
+            );
         });
     }
 
@@ -269,7 +277,7 @@ public final class MinecraftScenarioClient implements ScenarioClient {
         }
         return executor.callOnClientThread(() -> {
             Minecraft minecraft = requireInPlay();
-            long ackVersion = ClientStateEvents.blockChangeAckVersion();
+            long predictionVersion = ClientStateEvents.predictionSubmissionVersion();
             BlockHitResult hit = hitResult(clicked, cursorHeight);
             minecraft.hitResult = hit;
             minecraft.player.lookAt(EntityAnchorArgument.Anchor.EYES, hit.getLocation());
@@ -279,17 +287,20 @@ public final class MinecraftScenarioClient implements ScenarioClient {
                 hit
             );
             MinecraftActionAccess.swing(minecraft.player, InteractionHand.MAIN_HAND);
-            return new ScenarioUseResult(result.toString(), ackVersion);
+            return new ScenarioUseResult(
+                result.toString(),
+                ClientStateEvents.latestPredictionSubmission(predictionVersion, "USE_ITEM_ON")
+            );
         });
     }
 
     @Override
     public boolean waitForUseAcknowledgement(ScenarioUseResult use, Duration timeout)
         throws InterruptedException {
-        if (use.blockChangeAckVersionBeforeUse() < 0L) {
+        if (use.prediction() == null) {
             return false;
         }
-        return ClientStateEvents.awaitBlockChangeAck(use.blockChangeAckVersionBeforeUse(), timeout);
+        return ClientStateEvents.awaitPredictionAcknowledgement(use.prediction().id(), timeout);
     }
 
     @Override

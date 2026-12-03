@@ -1,6 +1,7 @@
 package dev.krasnokamen.agent.mixin;
 
 import com.mojang.logging.LogUtils;
+import dev.krasnokamen.agent.javaagent.VanillaPacketHooks;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
@@ -19,6 +20,7 @@ abstract class ClientCommonPacketListenerMixin {
 
     @Inject(method = "send", at = @At("HEAD"))
     private void krasnokamen$traceBlockBreakAction(Packet<?> packet, CallbackInfo callbackInfo) {
+        VanillaPacketHooks.beforeSend(packet);
         if (!(packet instanceof ServerboundPlayerActionPacket action)) {
             return;
         }

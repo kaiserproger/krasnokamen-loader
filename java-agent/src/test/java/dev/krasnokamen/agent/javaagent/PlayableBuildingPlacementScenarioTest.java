@@ -273,7 +273,7 @@ final class PlayableBuildingPlacementScenarioTest {
         public ScenarioUseResult useItemOn(ScenarioBlockTarget clicked, ScenarioHeldItem heldItem) {
             operations.add("use:" + heldItem.itemId() + ":" + clicked.label());
             applyUse(clicked, heldItem, 0.5);
-            return new ScenarioUseResult("success", operations.size());
+            return new ScenarioUseResult("success");
         }
 
         @Override
@@ -284,7 +284,7 @@ final class PlayableBuildingPlacementScenarioTest {
         ) {
             operations.add("use-height:" + cursorHeight + ":" + heldItem.itemId() + ":" + clicked.label());
             applyUse(clicked, heldItem, cursorHeight);
-            return new ScenarioUseResult("success", operations.size());
+            return new ScenarioUseResult("success");
         }
 
         private void applyUse(ScenarioBlockTarget clicked, ScenarioHeldItem heldItem, double cursorHeight) {

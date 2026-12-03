@@ -125,6 +125,7 @@ final class MinecraftClientObservation {
         chatReceipts.messages().forEach(receivedChat::add);
         observation.add("received_system_chat", receivedChat);
         observation.addProperty("dropped_system_chat", chatReceipts.dropped());
+        addPredictionJournal(observation);
         if (MinecraftGuiAccess.screen(minecraft) instanceof DisconnectedScreen disconnectedScreen) {
             observation.addProperty(
                 "disconnect_reason",
@@ -154,6 +155,31 @@ final class MinecraftClientObservation {
         time.addProperty("day", minecraft.level.getDefaultClockTime() / 24_000L);
         observation.add("time", time);
         return observation;
+    }
+
+    static void addPredictionJournal(JsonObject observation) {
+        var journal = ClientStateEvents.predictionJournal();
+        observation.addProperty("prediction_level_generation", journal.levelGeneration());
+        if (journal.appliedAckSequence() != null) {
+            observation.addProperty("block_ack_sequence", journal.appliedAckSequence());
+            observation.addProperty("block_ack_level_generation", journal.appliedAckLevelGeneration());
+        }
+        JsonArray submissions = new JsonArray();
+        for (var prediction : journal.submissions()) {
+            JsonObject submitted = new JsonObject();
+            submitted.addProperty("submission_id", prediction.id());
+            submitted.addProperty("level_generation", prediction.levelGeneration());
+            submitted.addProperty("action", prediction.action());
+            submitted.addProperty("submitted_sequence", prediction.submittedSequence());
+            submitted.addProperty("pre_tick", prediction.preTick());
+            if (prediction.appliedAckSequence() != null) {
+                submitted.addProperty("applied_ack_sequence", prediction.appliedAckSequence());
+                submitted.addProperty("applied_ack_level_generation", prediction.levelGeneration());
+            }
+            submissions.add(submitted);
+        }
+        observation.add("prediction_journal", submissions);
+        observation.addProperty("dropped_prediction_journal", journal.droppedSubmissions());
     }
 
     private static int waterTagEntries() {

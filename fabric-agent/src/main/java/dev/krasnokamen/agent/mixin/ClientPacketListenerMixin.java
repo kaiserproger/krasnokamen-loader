@@ -5,6 +5,7 @@ import dev.krasnokamen.agent.javaagent.ClientStateEvents;
 import dev.krasnokamen.agent.javaagent.ScenarioItemDropIdentity;
 import dev.krasnokamen.agent.javaagent.ReceivedEntityQa;
 import dev.krasnokamen.agent.javaagent.ReceivedContainerQa;
+import dev.krasnokamen.agent.javaagent.VanillaPacketHooks;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
@@ -56,7 +57,7 @@ abstract class ClientPacketListenerMixin {
                 packet.sequence()
             );
         }
-        ClientStateEvents.publishBlockChangeAck();
+        VanillaPacketHooks.afterPacket(packet);
     }
 
     @Inject(method = "handleBlockUpdate", at = @At("HEAD"))

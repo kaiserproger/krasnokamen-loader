@@ -1,7 +1,7 @@
 package dev.krasnokamen.agent.javaagent;
 
-record ScenarioUseResult(String result, long blockChangeAckVersionBeforeUse) {
+record ScenarioUseResult(String result, ClientStateEvents.PredictionSubmission prediction) {
     ScenarioUseResult(String result) {
-        this(result, -1L);
+        this(result, null);
     }
 }

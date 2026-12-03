@@ -10,6 +10,21 @@ public final class VanillaPacketHooks {
     private VanillaPacketHooks() {
     }
 
+    public static void beforeSend(Object packet) {
+        if (packet instanceof ServerboundUseItemOnPacket use) {
+            ClientStateEvents.publishPredictionSubmission("USE_ITEM_ON", use.sequence());
+        } else if (packet instanceof ServerboundUseItemPacket use) {
+            ClientStateEvents.publishPredictionSubmission("USE_ITEM", use.sequence());
+        } else if (packet instanceof ServerboundPlayerActionPacket action) {
+            var kind = action.getAction();
+            if (kind == ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK
+                || kind == ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK
+                || kind == ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK) {
+                ClientStateEvents.publishPredictionSubmission(kind.name(), action.getSequence());
+            }
+        }
+    }
+
     public static void beforePacket(Object packet) {
         if (packet instanceof ClientboundTakeItemEntityPacket taken) {
             Minecraft minecraft = Minecraft.getInstance();
@@ -30,8 +45,8 @@ public final class VanillaPacketHooks {
             ReceivedEntityQa.metadata(metadata);
         } else if (packet instanceof ClientboundSetEquipmentPacket equipment) {
             ReceivedEntityQa.equipment(equipment);
-        } else if (packet instanceof ClientboundBlockChangedAckPacket) {
-            ClientStateEvents.publishBlockChangeAck();
+        } else if (packet instanceof ClientboundBlockChangedAckPacket ack) {
+            ClientStateEvents.publishBlockChangeAck(ack.sequence());
         } else if (packet instanceof ClientboundSetTimePacket time) {
             ClientStateEvents.publishServerTime(time.gameTime());
         } else if (packet instanceof ClientboundSetHealthPacket) {

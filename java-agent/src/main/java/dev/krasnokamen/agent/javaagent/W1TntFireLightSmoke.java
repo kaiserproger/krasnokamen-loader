@@ -184,8 +184,9 @@ final class W1TntFireLightSmoke {
             BlockHitResult hit = new BlockHitResult(point, face, pos, false);
             minecraft().player.lookAt(EntityAnchorArgument.Anchor.EYES, point);
             minecraft().hitResult = hit;
-            long ackBefore = ClientStateEvents.blockChangeAckVersion();
-            if (minecraft().player.getMainHandItem().getItem() instanceof BucketItem) {
+            boolean bucketUse = minecraft().player.getMainHandItem().getItem() instanceof BucketItem;
+            long predictionVersion = ClientStateEvents.predictionSubmissionVersion();
+            if (bucketUse) {
                 Vec3 from = minecraft().player.getEyePosition();
                 Vec3 to = from.add(minecraft().player.calculateViewVector(
                     minecraft().player.getXRot(), minecraft().player.getYRot()).scale(reach));
@@ -201,11 +202,17 @@ final class W1TntFireLightSmoke {
                     + " declared_block=" + pos + " declared_face=" + face);
             }
             // Buckets use the vanilla view ray in Item.use, not Item.useOn.
-            var result = minecraft().player.getMainHandItem().getItem() instanceof BucketItem
+            var result = bucketUse
                 ? minecraft().gameMode.useItem(minecraft().player, InteractionHand.MAIN_HAND)
                 : minecraft().gameMode.useItemOn(minecraft().player, InteractionHand.MAIN_HAND, hit);
             MinecraftActionAccess.swing(minecraft().player, InteractionHand.MAIN_HAND);
-            return new ScenarioUseResult(result.toString(), ackBefore);
+            return new ScenarioUseResult(
+                result.toString(),
+                ClientStateEvents.latestPredictionSubmission(
+                    predictionVersion,
+                    bucketUse ? "USE_ITEM" : "USE_ITEM_ON"
+                )
+            );
         });
     }
 
