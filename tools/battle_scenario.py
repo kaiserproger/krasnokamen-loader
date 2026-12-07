@@ -97,6 +97,22 @@ def complete_after_capture(battle, capture, wait_ready=None):
     (battle / "completion.done").touch(exist_ok=False)
 
 
+def captured_shield_subject(path, guard_uuid):
+    """Verify the selected guard against the render inputs captured with the PNG."""
+    frame_path = path.with_name(path.name + ".gait.json")
+    if not frame_path.is_file():
+        raise RuntimeError(f"raised_shield_in_frame: no same-frame witness for {path}")
+    rendered = json.loads(frame_path.read_text())
+    subject = next((row for row in rendered if row.get("entity_uuid") == guard_uuid), {})
+    if not (subject.get("alive") is True
+            and subject.get("raised_shield") is True
+            and subject.get("clear_view") is True
+            and all(-1 < subject.get(axis, math.nan) < 1 for axis in ("screen_x", "screen_y", "screen_z"))):
+        raise RuntimeError(f"raised_shield_in_frame: selected guard {guard_uuid} "
+                           f"is not live, clear and blocking in {path}: {subject}")
+    return subject
+
+
 def battle_model_errors(paths):
     """Fail the functional gate on rejected battle models or pack metadata."""
     return {str(path): [line for line in path.read_text(errors="replace").splitlines()
@@ -104,6 +120,11 @@ def battle_model_errors(paths):
                        ("krasnokamen_battle:" in line and
                         ("Failed to load model" in line or "Missing block model:" in line))]
             for path in paths}
+
+
+def require_fresh_screenshot(path):
+    if path.exists() or path.with_name(path.name + ".gait.json").exists():
+        raise RuntimeError(f"screenshot output already exists: {path}")
 
 
 def save_enabled_server(game: Path, address: str) -> None:
@@ -150,6 +171,7 @@ def run(args):
         if wait_overlay:
             state_until(client, lambda s: not s.get("overlay", {}).get("open"), name + "-capture-ready")
         path = artifact / "screenshots" / (name + ".png")
+        require_fresh_screenshot(path)
         result = client.call_tool("minecraft_screenshot", {"path": str(path)})
         check(path.is_file() and path.stat().st_size > 1024, f"screenshot missing: {result}")
         report["screenshots"].append(str(path))
@@ -467,35 +489,46 @@ def run(args):
         fields = dict(token.split("=", 1) for token in status.split() if "=" in token)
         report["checks"]["side_losses_grow"] = int(fields["side2"]) < 1500
         check(report["checks"]["side_losses_grow"], "blue side losses did not grow")
-        entities = pov.call_tool("minecraft_list_entities", {"radius": 64, "limit": 512})["entities"]
-        blocking = record("blocking-entities", [e for e in entities if e.get("blocking") and e.get("vehicle_id") is None])
-        check(blocking, "no received raised shield state to capture")
-        views = []
-        for guard in blocking:
-            angle = math.radians(guard["yaw"])
-            x = guard["x"] - math.sin(angle) * 3 - math.cos(angle)
-            z = guard["z"] + math.cos(angle) * 3 - math.sin(angle)
-            clearance = min(((e["x"] - x) ** 2 + (e["z"] - z) ** 2 for e in entities
-                             if e["entity_id"] != guard["entity_id"]), default=float("inf"))
-            density = sum((e["x"] - guard["x"]) ** 2 + (e["z"] - guard["z"]) ** 2 < 16 for e in entities)
-            views.append((density, -clearance, guard, x, z))
-        _, _, guard, camera_x, camera_z = min(views, key=lambda view: view[:2])
-        camera_yaw = math.degrees(math.atan2(camera_x - guard["x"], guard["z"] - camera_z))
-        record("shield-camera-target", guard)
-        console(f'tp CamSpec {camera_x} {guard["y"] + 3} {camera_z} {camera_yaw} 45')
-        state_until(cam, lambda s: abs(s.get("player", {}).get("x", 0) - camera_x) < 1
-                    and s["player"].get("level_has_chunk"), "shield-camera")
-        cam.call_tool("minecraft_wait_ticks", {"ticks": 20})
-        state = runtime.current_client_state(cam, 30)
-        deadline = time.monotonic() + 15
-        while True:
-            nearby = cam.call_tool("minecraft_list_entities", {"radius": 16, "limit": 128})["entities"]
-            observed_guard = next((e for e in nearby if e["entity_id"] == guard["entity_id"]), None)
-            if observed_guard and observed_guard.get("blocking"):
-                record("shield-capture-target", observed_guard)
-                break
-            state = runtime.next_client_state(cam, state, deadline)
-        face_target(cam, observed_guard, "shield-final-frame", 1.1)
+
+        def select_shield_camera():
+            entities = pov.call_tool("minecraft_list_entities", {"radius": 64, "limit": 512})["entities"]
+            blocking = record("blocking-entities", [e for e in entities if e.get("blocking")
+                              and e.get("health", 0) > 0 and e.get("vehicle_id") is None
+                              and e.get("off_hand", {}).get("item_model", "").endswith("_heater_shield")])
+            check(blocking, "no received living raised battle shield state to capture")
+            views = []
+            for guard in blocking:
+                angle = math.radians(guard["yaw"])
+                x = guard["x"] - math.sin(angle) * 3 - math.cos(angle)
+                z = guard["z"] + math.cos(angle) * 3 - math.sin(angle)
+                clearance = min(((e["x"] - x) ** 2 + (e["z"] - z) ** 2 for e in entities
+                                 if e["entity_id"] != guard["entity_id"]), default=float("inf"))
+                density = sum((e["x"] - guard["x"]) ** 2 + (e["z"] - guard["z"]) ** 2 < 16 for e in entities)
+                views.append((density, -clearance, guard, x, z))
+            _, _, guard, camera_x, camera_z = min(views, key=lambda view: view[:2])
+            guard_uuid = guard["entity_uuid"]
+            camera_y, camera_yaw = guard["y"] + 3, math.degrees(
+                math.atan2(camera_x - guard["x"], guard["z"] - camera_z))
+            record("shield-camera-target", guard)
+            console(f"tp CamSpec {camera_x} {camera_y} {camera_z} {camera_yaw} 45")
+
+            def at_camera(s):
+                camera = live_player(s, "shield-camera")
+                return camera.get("level_has_chunk") and math.dist(
+                    [camera["x"], camera["y"], camera["z"]], [camera_x, camera_y, camera_z]) < 0.5
+
+            state = state_until(cam, at_camera, "shield-camera")
+            deadline = time.monotonic() + 15
+            while True:
+                nearby = cam.call_tool("minecraft_list_entities", {"radius": 16, "limit": 128})["entities"]
+                observed = next((e for e in nearby if e["entity_uuid"] == guard_uuid
+                                 and e.get("health", 0) > 0 and e.get("blocking")), None)
+                if observed is not None:
+                    record("shield-capture-target", observed)
+                    face_target(cam, observed, "shield-final-frame", 1.1)
+                    return guard_uuid
+                state = runtime.next_client_state(cam, state, deadline)
+
         def wait_capture_ready():
             marker = battle / "completion.ready"
             def ready():
@@ -516,7 +549,11 @@ def run(args):
             record("end-camera-ready", {"marker": str(marker), "server_alive": True})
 
         def final_capture():
-            shot(cam, "raised-shield-poses")
+            guard_uuid = select_shield_camera()
+            path = shot(cam, "raised-shield-poses")
+            report["checks"]["raised_shield_in_frame"] = False
+            record("shield-frame-subject", captured_shield_subject(path, guard_uuid))
+            report["checks"]["raised_shield_in_frame"] = True
             if args.late_capture:
                 live_player(runtime.current_client_state(cam, 30), "end-camera-captured")
                 report["checks"]["late_camera_capture"] = True

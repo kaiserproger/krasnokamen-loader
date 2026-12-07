@@ -10,8 +10,9 @@ from unittest import mock
 
 import battle_scenario
 from battle_scenario import (
-    approach_timeout, battle_model_errors, complete_after_capture, live_player,
-    pack_loaded_once_per_connection, prepare_combat_arena, require_navigation_start, seed_report,
+    approach_timeout, battle_model_errors, captured_shield_subject, complete_after_capture,
+    live_player, pack_loaded_once_per_connection, prepare_combat_arena, require_fresh_screenshot,
+    require_navigation_start, seed_report,
 )
 
 
@@ -67,6 +68,42 @@ class CaptureLifecycleTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "disconnected"):
                 complete_after_capture(battle, capture)
             self.assertFalse((battle / "completion.done").exists())
+
+    def test_stale_guard_never_releases_late_capture_barrier(self):
+        guard = {"entity_uuid": "guard", "alive": True, "raised_shield": True, "clear_view": True,
+                 "screen_x": 0.1, "screen_y": -0.2, "screen_z": 0.9}
+        for rows in (None, [], [guard | {"entity_uuid": "another-guard"}], [guard | {"alive": False}],
+                     [guard | {"raised_shield": False}], [guard | {"clear_view": False}],
+                     [guard | {"screen_x": 1.1}], [guard | {"screen_z": 1.1}]):
+            with self.subTest(rows=rows), tempfile.TemporaryDirectory() as directory:
+                battle = Path(directory)
+                path = battle / "raised-shield-poses.png"
+                if rows is not None:
+                    path.with_name(path.name + ".gait.json").write_text(json.dumps(rows))
+                with self.assertRaisesRegex(RuntimeError, "^raised_shield_in_frame:"):
+                    complete_after_capture(battle, lambda: captured_shield_subject(path, "guard"))
+                self.assertFalse((battle / "completion.done").exists())
+
+    def test_existing_capture_output_never_releases_barrier(self):
+        for suffix in (".png", ".png.gait.json"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
+                battle = Path(directory)
+                path = battle / "raised-shield-poses.png"
+                (battle / ("raised-shield-poses" + suffix)).write_bytes(b"retained capture")
+                with self.assertRaisesRegex(RuntimeError, "screenshot output already exists"):
+                    complete_after_capture(battle, lambda: require_fresh_screenshot(path))
+                self.assertFalse((battle / "completion.done").exists())
+
+    def test_matching_live_raised_shield_releases_barrier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            battle = Path(directory)
+            path = battle / "raised-shield-poses.png"
+            subject = {"entity_uuid": "guard", "alive": True, "raised_shield": True, "clear_view": True,
+                       "screen_x": 0.1, "screen_y": -0.2, "screen_z": 0.9}
+            witness = path.with_name(path.name + ".gait.json")
+            complete_after_capture(battle, lambda: captured_shield_subject(path, "guard"),
+                                   lambda: witness.write_text(json.dumps([subject])))
+            self.assertTrue((battle / "completion.done").is_file())
 
 
 class RunnerLifecycleTest(unittest.TestCase):

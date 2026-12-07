@@ -4,6 +4,7 @@
   "package": "dev.krasnokamen.loader.minecraft.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "AgentFrameCaptureMixin",
     "KeyboardHandlerMixin",
     "MinecraftMixin",
     "WindowMixin",

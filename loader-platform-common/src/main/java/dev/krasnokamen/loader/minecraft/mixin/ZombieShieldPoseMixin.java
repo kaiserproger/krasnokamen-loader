@@ -1,5 +1,6 @@
 package dev.krasnokamen.loader.minecraft.mixin;
 
+import dev.krasnokamen.agent.javaagent.VanillaFrameCapture;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.renderer.entity.AbstractZombieRenderer;
 import net.minecraft.client.renderer.entity.state.ZombieRenderState;
@@ -26,6 +27,7 @@ abstract class ZombieShieldPoseMixin {
             } else {
                 state.rightArmPose = HumanoidModel.ArmPose.BLOCK;
             }
+            VanillaFrameCapture.observeShieldPose(state, entity);
         }
     }
 }

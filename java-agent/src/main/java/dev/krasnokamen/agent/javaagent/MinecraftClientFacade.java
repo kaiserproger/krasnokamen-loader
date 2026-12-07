@@ -19,10 +19,12 @@ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.model.HumanoidModel.ArmPose;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.ServerList;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.client.renderer.entity.state.ZombieRenderState;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -31,7 +33,10 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Field;
@@ -42,8 +47,6 @@ import java.util.List;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public final class MinecraftClientFacade implements ClientFacade {
@@ -1454,37 +1457,28 @@ public final class MinecraftClientFacade implements ClientFacade {
     public Path screenshot(Path path) throws Exception {
         Path directory = screenshotBaseDirectory(path);
         Files.createDirectories(directory.resolve("screenshots"));
-        // A plain (vanillaEvents) client keeps the render-state gait sidecar: sample the
-        // living-entity render inputs of the frame this screenshot renders.
         boolean vanillaFrame = Boolean.getBoolean("krasnokamen.client.vanillaEvents");
+        if (!vanillaFrame && VanillaFrameCapture.platformHooksAvailable()) {
+            try (var capture = new VanillaFrameCapture.PlatformRequest()) {
+                return capture.write(path);
+            }
+        }
         CompletableFuture<JsonArray> completion = vanillaFrame
-            ? VanillaFrameCapture.request(directory, path) : new CompletableFuture<>();
+                ? VanillaFrameCapture.request(directory, path)
+                : new CompletableFuture<>();
         if (!vanillaFrame) {
             new MinecraftClientExecutor().callOnClientThread(() -> {
                 Minecraft minecraft = Minecraft.getInstance();
                 Screenshot.grab(
-                    directory.toFile(),
-                    path.getFileName().toString(),
-                    MinecraftGuiAccess.mainRenderTarget(minecraft),
-                    1,
-                    message -> completion.complete(new JsonArray())
-                );
+                        directory.toFile(),
+                        path.getFileName().toString(),
+                        MinecraftGuiAccess.mainRenderTarget(minecraft),
+                        1,
+                        message -> completion.complete(new JsonArray()));
                 return null;
             });
         }
-        final JsonArray gait;
-        try {
-            gait = completion.get(30, TimeUnit.SECONDS);
-        } catch (InterruptedException error) {
-            completion.cancel(false);
-            Thread.currentThread().interrupt();
-            throw error;
-        } catch (ExecutionException error) {
-            throw new IllegalStateException("screenshot write failed", error.getCause());
-        } catch (TimeoutException error) {
-            completion.cancel(false);
-            throw new IllegalStateException("screenshot did not finish within 30 seconds", error);
-        }
+        JsonArray gait = VanillaFrameCapture.await(completion);
         if (!Files.isRegularFile(path)) {
             throw new IllegalStateException("screenshot was not written: " + path);
         }
@@ -1506,6 +1500,25 @@ public final class MinecraftClientFacade implements ClientFacade {
                 item.addProperty("z", living.z);
                 item.addProperty("walk_position", living.walkAnimationPos);
                 item.addProperty("walk_speed", living.walkAnimationSpeed);
+                if (living instanceof ZombieRenderState zombie) {
+                    var subject = VanillaFrameCapture.shieldSubject(zombie);
+                    if (subject != null) {
+                        Vec3 center = new Vec3(zombie.x, zombie.y + zombie.boundingBoxHeight / 2, zombie.z);
+                        Vec3 projected = minecraft.gameRenderer.projectPointToScreen(center);
+                        item.addProperty("entity_uuid", subject.getUUID().toString());
+                        item.addProperty("alive", subject.isAlive() && zombie.deathTime == 0);
+                        item.addProperty("raised_shield",
+                            zombie.leftArmPose == ArmPose.BLOCK || zombie.rightArmPose == ArmPose.BLOCK);
+                        item.addProperty("screen_x", projected.x);
+                        item.addProperty("screen_y", projected.y);
+                        item.addProperty("screen_z", projected.z);
+                        item.addProperty("clear_view", MinecraftGuiAccess.screen(minecraft) == null
+                            && MinecraftGuiAccess.overlay(minecraft) == null
+                            && minecraft.level.clip(new ClipContext(renderState.levelRenderState.cameraRenderState.pos,
+                                center, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, CollisionContext.empty()))
+                                .getType() == HitResult.Type.MISS);
+                    }
+                }
                 result.add(item);
             }
         }
