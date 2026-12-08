@@ -273,6 +273,7 @@ public final class ClientStateEvents {
     }
 
     public static void publishTick() {
+        MinecraftKeyInputs.afterTick();
         LOCK.lock();
         try {
             tickVersion += 1;

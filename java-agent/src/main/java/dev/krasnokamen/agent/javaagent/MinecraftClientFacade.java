@@ -2,12 +2,9 @@ package dev.krasnokamen.agent.javaagent;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.mojang.blaze3d.platform.InputConstants;
 import dev.krasnokamen.agent.client.ClientFacade;
 import dev.krasnokamen.agent.client.ClientScenarioReport;
 import dev.krasnokamen.agent.client.ClientSnapshot;
-import net.minecraft.client.KeyMapping;
-import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.Button;
@@ -18,7 +15,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.client.input.InputWithModifiers;
-import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.model.HumanoidModel.ArmPose;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
@@ -1023,70 +1019,17 @@ public final class MinecraftClientFacade implements ClientFacade {
 
     @Override
     public void moveForward(int ticks) throws Exception {
-        moveWithKey(ticks, true);
+        pressInputs(List.of("forward", "sprint"), ticks);
     }
 
     @Override
     public void moveBackward(int ticks) throws Exception {
-        moveWithKey(ticks, false);
+        pressInputs(List.of("back"), ticks);
     }
 
     @Override
     public void pressInputs(List<String> inputs, int ticks) throws Exception {
-        MinecraftClientExecutor executor = new MinecraftClientExecutor();
-        executor.callOnClientThread(() -> {
-            validateInputs(inputs);
-            return null;
-        });
-        try {
-            executor.callOnClientThread(() -> {
-                Minecraft minecraft = requireInPlay();
-                for (String input : inputs) {
-                    setInput(minecraft, input, true);
-                }
-                return null;
-            });
-            waitTicks(ticks);
-        } finally {
-            executor.callOnClientThread(() -> {
-                Minecraft minecraft = Minecraft.getInstance();
-                for (String input : inputs) {
-                    setInput(minecraft, input, false);
-                }
-                return null;
-            });
-        }
-    }
-
-    private void moveWithKey(int ticks, boolean forward) throws Exception {
-        if (ticks <= 0 || ticks > 255) {
-            throw new IllegalArgumentException("ticks must be 1..255");
-        }
-        MinecraftClientExecutor executor = new MinecraftClientExecutor();
-        executor.callOnClientThread(() -> {
-            Minecraft minecraft = requireInPlay();
-            if (forward) {
-                minecraft.options.keySprint.setDown(true);
-                minecraft.options.keyUp.setDown(true);
-            } else {
-                minecraft.options.keyDown.setDown(true);
-            }
-            return null;
-        });
-        try {
-            waitTicks(ticks);
-        } finally {
-            executor.callOnClientThread(() -> {
-                Minecraft minecraft = Minecraft.getInstance();
-                if (forward) {
-                    minecraft.options.keyUp.setDown(false);
-                    minecraft.options.keySprint.setDown(false);
-                } else {
-                    minecraft.options.keyDown.setDown(false);
-                }
-                return null;
-            });
-        }
+        MinecraftKeyInputs.pressInputs(inputs, ticks);
     }
 
     @Override
@@ -1307,14 +1250,14 @@ public final class MinecraftClientFacade implements ClientFacade {
     public void respawnWithInputs(List<String> inputs, int ticks, Duration timeout) throws Exception {
         MinecraftClientExecutor executor = new MinecraftClientExecutor();
         executor.callOnClientThread(() -> {
-            validateInputs(inputs);
+            MinecraftKeyInputs.validateInputs(inputs);
             return null;
         });
         try {
             executor.callOnClientThread(() -> {
                 Minecraft minecraft = requireInPlay();
                 for (String input : inputs) {
-                    setInput(minecraft, input, true);
+                    MinecraftKeyInputs.setInput(minecraft, input, true);
                 }
                 return null;
             });
@@ -1324,7 +1267,7 @@ public final class MinecraftClientFacade implements ClientFacade {
             executor.callOnClientThread(() -> {
                 Minecraft minecraft = Minecraft.getInstance();
                 for (String input : inputs) {
-                    setInput(minecraft, input, false);
+                    MinecraftKeyInputs.setInput(minecraft, input, false);
                 }
                 return null;
             });
@@ -1624,62 +1567,6 @@ public final class MinecraftClientFacade implements ClientFacade {
         return BuiltInRegistries.BLOCK
             .getKey(minecraft.level.getBlockState(new BlockPos(x, y, z)).getBlock())
             .toString();
-    }
-
-    private static void validateInputs(List<String> inputs) {
-        for (String input : inputs) {
-            if (input.startsWith("key.keyboard.")) {
-                InputConstants.Key key = InputConstants.getKey(input);
-                if (!MinecraftGuiAccess.isKeyboardType(key.getType().name()) || key.getValue() < 0
-                        || !key.getName().equals(input)) {
-                    throw new IllegalArgumentException("unsupported keyboard key: " + input);
-                }
-            } else {
-                switch (input) {
-                    case "forward", "back", "left", "right", "jump", "sneak",
-                            "sprint", "attack", "use", "swap_offhand" -> { }
-                    default -> throw new IllegalArgumentException("unsupported input key: " + input);
-                }
-            }
-        }
-    }
-
-    private static void setInput(Minecraft minecraft, String input, boolean down)
-            throws ReflectiveOperationException {
-        if (input.startsWith("key.keyboard.")) {
-            InputConstants.Key key = InputConstants.getKey(input);
-            if (!MinecraftGuiAccess.isKeyboardType(key.getType().name()) || key.getValue() < 0) {
-                throw new IllegalArgumentException("unsupported keyboard key: " + input);
-            }
-            Method callback = KeyboardHandler.class.getDeclaredMethod(
-                    "keyPress", long.class, int.class, KeyEvent.class);
-            callback.setAccessible(true);
-            callback.invoke(
-                    minecraft.keyboardHandler,
-                    minecraft.getWindow().handle(),
-                    down ? InputConstants.PRESS : InputConstants.RELEASE,
-                    new KeyEvent(key.getValue(), 0, 0));
-            return;
-        }
-        switch (input) {
-            case "forward" -> minecraft.options.keyUp.setDown(down);
-            case "back" -> minecraft.options.keyDown.setDown(down);
-            case "left" -> minecraft.options.keyLeft.setDown(down);
-            case "right" -> minecraft.options.keyRight.setDown(down);
-            case "jump" -> minecraft.options.keyJump.setDown(down);
-            case "sneak" -> minecraft.options.keyShift.setDown(down);
-            case "sprint" -> minecraft.options.keySprint.setDown(down);
-            case "attack" -> minecraft.options.keyAttack.setDown(down);
-            case "use" -> minecraft.options.keyUse.setDown(down);
-            case "swap_offhand" -> {
-                KeyMapping mapping = minecraft.options.keySwapOffhand;
-                KeyMapping.set(mapping.getDefaultKey(), down);
-                if (down) {
-                    KeyMapping.click(mapping.getDefaultKey());
-                }
-            }
-            default -> throw new IllegalArgumentException("unsupported input key: " + input);
-        }
     }
 
     private record NavigationTarget(BlockPos position, BlockNavigation.Route route) {
